@@ -1,0 +1,49 @@
+# Starts, stops or restarts one EC2 server. Pass these when launching the job:
+#   operation:   start, stop or restart
+#   instance_id: for example i-0123456789abcdef0
+# The server must have the AWS tag Automation=allowed.
+# A restart is a full stop and start, so an automatic public IP changes.
+- name: Start, stop or restart an EC2 server
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+    region: ap-south-1
+    states:
+      start: running
+      stop: stopped
+      restart: restarted
+  tasks:
+    - name: Check the values
+      ansible.builtin.assert:
+        that:
+          - operation is defined and operation in states
+          - instance_id is defined and instance_id is match('^i-([0-9a-f]{8}|[0-9a-f]{17})$')
+        fail_msg: Set operation to start, stop or restart, and a valid instance_id
+
+    - name: Find the server
+      amazon.aws.ec2_instance_info:
+        region: "{{ region }}"
+        instance_ids: ["{{ instance_id }}"]
+      register: found
+
+    - name: Allow only servers tagged Automation=allowed
+      ansible.builtin.assert:
+        that:
+          - found.instances | length == 1
+          - found.instances[0].tags.Automation | default('') == 'allowed'
+        fail_msg: Server not found, or not tagged Automation=allowed
+
+    - name: Run the operation
+      amazon.aws.ec2_instance:
+        region: "{{ region }}"
+        instance_ids: ["{{ instance_id }}"]
+        state: "{{ states[operation] }}"
+
+    - name: Return the result
+      ansible.builtin.set_stats:
+        data:
+          instance_id: "{{ instance_id }}"
+          operation: "{{ operation }}"
+          result: done
