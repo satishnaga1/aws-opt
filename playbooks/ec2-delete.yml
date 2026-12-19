@@ -1,0 +1,51 @@
+# Permanently deletes (terminates) one EC2 server. This cannot be undone.
+# Pass these when launching the job:
+#   instance_id: for example i-0123456789abcdef0
+#   ec2_name:    the server's Name tag; it must match, to prevent mistakes
+# The server must have the AWS tag Automation=allowed.
+- name: Delete an EC2 server
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+    region: ap-south-1
+  tasks:
+    - name: Check the values
+      ansible.builtin.assert:
+        that:
+          - instance_id is defined and instance_id is match('^i-([0-9a-f]{8}|[0-9a-f]{17})$')
+          - ec2_name is defined and ec2_name | length > 0
+        fail_msg: Set a valid instance_id, and ec2_name with the server's name
+
+    - name: Find the server
+      amazon.aws.ec2_instance_info:
+        region: "{{ region }}"
+        instance_ids: ["{{ instance_id }}"]
+      register: found
+
+    - name: Check that the server exists
+      ansible.builtin.assert:
+        that: found.instances | length == 1
+        fail_msg: "{{ instance_id }} was not found in {{ region }}"
+
+    - name: Check that this is the right server and that it may be deleted
+      ansible.builtin.assert:
+        that:
+          - found.instances[0].tags.Name | default('') == ec2_name
+          - found.instances[0].tags.Automation | default('') == 'allowed'
+        fail_msg: "{{ instance_id }} is not named {{ ec2_name }}, or is not tagged Automation=allowed. Nothing was deleted."
+
+    - name: Delete the server
+      amazon.aws.ec2_instance:
+        region: "{{ region }}"
+        instance_ids: ["{{ instance_id }}"]
+        state: terminated
+      when: found.instances[0].state.name != 'terminated'
+
+    - name: Return the result
+      ansible.builtin.set_stats:
+        data:
+          instance_id: "{{ instance_id }}"
+          ec2_name: "{{ ec2_name }}"
+          result: deleted
